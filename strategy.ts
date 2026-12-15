@@ -2,19 +2,17 @@ import type { Bot, OrderInput } from './vendor/makefun-bot.ts'
 
 const SOL = 1e9
 export const params = {
-  window: 25, buyers: 40, flow: 0, minimum: 12, maximum: 65,
-  stake: 0.34, adds: 30, trail: 0.16, stall: 280, harvest: 2.8,
-  ceiling: 72, chase: 20, cooldown: 3000, dip: 0, age: 0, slip: 1800,
-  slots: 4, strength: 0.1, floor: 0.56, risk: 0.2,
-  seed: 0.004, confirm: 7, boundary: 0.85,
+  window: 25, buyers: 40, minimum: 5, maximum: 65,
+  stake: 0.42, adds: 45, trail: 0.16, stall: 280, harvest: 2.8,
+  ceiling: 72, chase: 20, cooldown: 3000, slip: 1800,
+  slots: 8, strength: 0.1, floor: 0.52, risk: 0.2,
+  seed: 0.035, confirm: 5, boundary: 1.15,
 }
 
 type Print = { slot: number, user: string, amount: number }
 
 class Market {
-  born = 0
   initial = 0
-  top = 0
   offset = 0
   tape: Print[] = []
   reserve = 0
@@ -60,7 +58,6 @@ export function strategy(config = params): Bot {
       const mint = event.mint
       if (event.event === 'CreateEvent') {
         markets.set(mint, new Market())
-        markets.get(mint)!.born = slot
         continue
       }
       const market = markets.get(mint)!
@@ -72,7 +69,6 @@ export function strategy(config = params): Bot {
       market.tape.push({ slot, amount, user: event.user })
       while (market.tape.length > 128 || market.tape[0].slot < slot - config.window) market.tape.shift()
       market.reserve = Number(event.real_quote_reserves) / SOL
-      market.top = Math.max(market.top, market.reserve)
       active.add(mint)
       if (event.is_buy) {
         market.lastBuy = slot
@@ -89,7 +85,7 @@ export function strategy(config = params): Bot {
         if (market.qualified) closed.add(fill.mint)
         market.layers = 0
         market.closing = false
-        market.waitUntil = slot + config.cooldown
+        market.waitUntil = slot + (market.probe ? 1 : config.cooldown)
       }
     }
     const pending = new Map<string, number>()
@@ -147,8 +143,7 @@ export function strategy(config = params): Bot {
       if (market.complete || slot < market.waitUntil || market.reserve < 1.02) continue
       const { breadth, net, share, times, gross } = market.demand(slot, config.window)
       const signal = market.reserve >= config.minimum && market.reserve <= config.maximum &&
-        breadth >= config.buyers && net >= config.flow && share < 0.56 && slot - market.creatorSale > 12 &&
-        slot - market.born >= config.age && market.top - market.reserve >= config.dip &&
+        breadth >= config.buyers && share < 0.56 && slot - market.creatorSale > 12 &&
         times >= config.slots && net >= gross * config.strength
       if (!signal && (!behind || closed.has(mint))) continue
       market.high = market.reserve
